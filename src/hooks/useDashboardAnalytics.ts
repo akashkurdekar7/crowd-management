@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 
 import { getFootfall, getDwell, getOccupancy, getDemographics } from '../services/analytics.service';
+
+import { getStartOfDayUtc } from '../utils/date';
 
 import type { FootfallResponse, DwellResponse, OccupancyResponse, DemographicsResponse } from '../types/analytics';
 
@@ -19,40 +21,57 @@ const initialAnalytics: DashboardAnalytics = {
   demographics: null,
 };
 
-export function useDashboardAnalytics(siteId: string) {
+function measureRequest<T>(name: string, request: () => Promise<T>): Promise<T> {
+  const startedAt = performance.now();
+
+  return request().finally(() => {
+    if (import.meta.env.DEV) {
+      const duration = performance.now() - startedAt;
+
+      console.info(`[Dashboard API] ${name}: ${duration.toFixed(2)} ms`);
+    }
+  });
+}
+
+export function useDashboardAnalytics(siteId: string, timeZone: string) {
   const [analytics, setAnalytics] = useState<DashboardAnalytics>(initialAnalytics);
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const requestId = useRef(0);
+
   const fetchAnalytics = useCallback(async () => {
-    if (!siteId) {
+    const currentRequest = ++requestId.current;
+
+    if (!siteId || !timeZone) {
       setAnalytics(initialAnalytics);
-      setError('');
       setIsLoading(false);
+      setError('');
       return;
     }
 
     setIsLoading(true);
     setError('');
-
-    const now = Date.now();
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
+    setAnalytics(initialAnalytics);
 
     const params = {
       siteId,
-      fromUtc: startOfDay.getTime(),
-      toUtc: now,
+      fromUtc: getStartOfDayUtc(timeZone),
+      toUtc: Date.now(),
     };
+
+    const startedAt = performance.now();
 
     try {
       const [footfall, dwell, occupancy, demographics] = await Promise.all([
-        getFootfall(params),
-        getDwell(params),
-        getOccupancy(params),
-        getDemographics(params),
+        measureRequest('Footfall', () => getFootfall(params)),
+        measureRequest('Dwell', () => getDwell(params)),
+        measureRequest('Occupancy', () => getOccupancy(params)),
+        measureRequest('Demographics', () => getDemographics(params)),
       ]);
+
+      if (currentRequest !== requestId.current) return;
 
       setAnalytics({
         footfall,
@@ -61,6 +80,8 @@ export function useDashboardAnalytics(siteId: string) {
         demographics,
       });
     } catch (err: unknown) {
+      if (currentRequest !== requestId.current) return;
+
       if (axios.isAxiosError(err)) {
         setError(
           err.response?.status === 401
@@ -71,9 +92,17 @@ export function useDashboardAnalytics(siteId: string) {
         setError('An unexpected error occurred.');
       }
     } finally {
-      setIsLoading(false);
+      const totalDuration = performance.now() - startedAt;
+
+      if (import.meta.env.DEV) {
+        console.info(`[Dashboard API] All analytics completed: ${totalDuration.toFixed(2)} ms`);
+      }
+
+      if (currentRequest === requestId.current) {
+        setIsLoading(false);
+      }
     }
-  }, [siteId]);
+  }, [siteId, timeZone]);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,6 +115,7 @@ export function useDashboardAnalytics(siteId: string) {
 
     return () => {
       cancelled = true;
+      requestId.current += 1;
     };
   }, [fetchAnalytics]);
 
