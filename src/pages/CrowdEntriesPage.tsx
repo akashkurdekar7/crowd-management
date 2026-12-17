@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+
 import { useSites } from '../hooks/useSites';
 import { getEntryExit } from '../services/analytics.service';
+
 import { getStartOfDayForDateUtc, getEndOfDayUtc, getTodayDateInTimezone } from '../utils/date';
+
+import AppLoader from '../components/ui/Loader';
 
 import type { EntryExitRecord, EntryExitResponse } from '../types/analytics';
 
@@ -14,7 +18,9 @@ function formatDwellTime(minutes: number | null) {
     return '—';
   }
 
-  if (minutes < 60) return `${minutes.toFixed(1)} min`;
+  if (minutes < 60) {
+    return `${minutes.toFixed(1)} min`;
+  }
 
   const hours = Math.floor(minutes / 60);
   const remainingMinutes = Math.round(minutes % 60);
@@ -22,8 +28,19 @@ function formatDwellTime(minutes: number | null) {
   return `${hours}h ${remainingMinutes}m`;
 }
 
+function formatGender(gender: string | null | undefined) {
+  if (!gender) return '—';
+
+  const normalized = gender.trim().toLowerCase();
+
+  if (normalized === 'male') return 'Male';
+  if (normalized === 'female') return 'Female';
+
+  return gender;
+}
+
 function SeverityBadge({ severity }: { severity: string }) {
-  const normalized = severity.toLowerCase();
+  const normalized = severity?.toLowerCase() ?? '';
 
   const styles: Record<string, string> = {
     high: 'bg-red-50 text-red-700 ring-red-200',
@@ -49,6 +66,8 @@ function EntryRow({ record }: { record: EntryExitRecord }) {
         <div className="font-medium text-slate-800">{record.personName || 'Unknown visitor'}</div>
         <div className="mt-1 text-xs text-slate-400">{record.personId}</div>
       </td>
+
+      <td className="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{formatGender(record.gender)}</td>
 
       <td className="px-5 py-4">
         <div className="text-sm text-slate-700">{record.zoneName || '—'}</div>
@@ -80,9 +99,9 @@ export default function CrowdEntriesPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [selectedDate, setSelectedDate] = useState('');
 
-  const dateValue = selectedDate || (selectedSite ? getTodayDateInTimezone(selectedSite.timezone) : '');
-
   const requestId = useRef(0);
+
+  const dateValue = selectedDate || (selectedSite ? getTodayDateInTimezone(selectedSite.timezone) : '');
 
   useEffect(() => {
     let cancelled = false;
@@ -112,12 +131,16 @@ export default function CrowdEntriesPage() {
           pageNumber,
         });
 
-        if (cancelled || currentRequest !== requestId.current) return;
+        if (cancelled || currentRequest !== requestId.current) {
+          return;
+        }
 
         setRecords(response.records);
         setPagination(response);
       } catch (err: unknown) {
-        if (cancelled || currentRequest !== requestId.current) return;
+        if (cancelled || currentRequest !== requestId.current) {
+          return;
+        }
 
         if (axios.isAxiosError(err)) {
           setError(
@@ -143,6 +166,7 @@ export default function CrowdEntriesPage() {
       requestId.current += 1;
     };
   }, [selectedSite, pageNumber, refreshKey, dateValue]);
+
   const totalRecords = pagination?.totalRecords ?? 0;
   const totalPages = pagination?.totalPages ?? 0;
 
@@ -151,11 +175,7 @@ export default function CrowdEntriesPage() {
   const endRecord = Math.min(pageNumber * PAGE_SIZE, totalRecords);
 
   if (isSiteLoading) {
-    return (
-      <section className="p-6">
-        <p className="text-sm text-slate-500">Loading site information...</p>
-      </section>
-    );
+    return <AppLoader label="Loading site information..." fullScreen />;
   }
 
   if (!selectedSite) {
@@ -169,13 +189,14 @@ export default function CrowdEntriesPage() {
 
   return (
     <main className="min-w-0 space-y-6 p-4 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      {/* Page heading */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Crowd Entries</h1>
           <p className="mt-1 text-sm text-slate-500">View visitor entry and exit records for {selectedSite.name}.</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-end gap-3">
           <div>
             <label htmlFor="entries-date" className="mb-1 block text-xs font-medium text-slate-500">
               Activity date
@@ -185,7 +206,7 @@ export default function CrowdEntriesPage() {
               id="entries-date"
               type="date"
               value={dateValue}
-              max={selectedSite ? getTodayDateInTimezone(selectedSite.timezone) : undefined}
+              max={getTodayDateInTimezone(selectedSite.timezone)}
               onChange={(event) => {
                 setSelectedDate(event.target.value);
                 setPageNumber(1);
@@ -193,92 +214,103 @@ export default function CrowdEntriesPage() {
               className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
             />
           </div>
-        </div>
 
-        <button
-          type="button"
-          onClick={() => setRefreshKey((current) => current + 1)}
-          disabled={isLoading}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
-        <button
-          type="button"
-          onClick={() => setRefreshKey((current) => current + 1)}
-          className="font-semibold underline"
-        >
-          Try again
-        </button>
+          <button
+            type="button"
+            onClick={() => setRefreshKey((current) => current + 1)}
+            disabled={isLoading}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
       </div>
 
+      {/* Error state */}
       {error && (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"
         >
           <span>{error}</span>
+
           <button
             type="button"
-            onClick={() => setPageNumber((current) => current + 0)}
+            onClick={() => setRefreshKey((current) => current + 1)}
             className="font-semibold underline"
           >
-            Dismiss
+            Try again
           </button>
         </div>
       )}
 
+      {/* Visitor records */}
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div>
             <h2 className="font-semibold text-slate-900">Visitor Records</h2>
-            <p className="mt-1 text-xs text-slate-500">Entry and exit activity for today</p>
+            <p className="mt-1 text-xs text-slate-500">Entry and exit activity for {dateValue}</p>
           </div>
 
           <span className="text-sm text-slate-500">{totalRecords.toLocaleString('en-IN')} records</span>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[850px] text-left">
+          <table className="w-full min-w-[1000px] text-left">
             <thead className="bg-slate-50">
               <tr className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <th className="px-5 py-3">Visitor</th>
-                <th className="px-5 py-3">Zone</th>
-                <th className="px-5 py-3">Entry Time</th>
-                <th className="px-5 py-3">Exit Time</th>
-                <th className="px-5 py-3">Dwell Time</th>
-                <th className="px-5 py-3">Severity</th>
+                <th scope="col" className="px-5 py-3">
+                  Visitor
+                </th>
+                <th scope="col" className="px-5 py-3">
+                  Gender
+                </th>
+                <th scope="col" className="px-5 py-3">
+                  Zone
+                </th>
+                <th scope="col" className="px-5 py-3">
+                  Entry Time
+                </th>
+                <th scope="col" className="px-5 py-3">
+                  Exit Time
+                </th>
+                <th scope="col" className="px-5 py-3">
+                  Dwell Time
+                </th>
+                <th scope="col" className="px-5 py-3">
+                  Severity
+                </th>
               </tr>
             </thead>
 
             <tbody>
               {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-14 text-center">
-                    <RefreshCw className="mx-auto h-5 w-5 animate-spin text-teal-700" />
-                    <p className="mt-3 text-sm text-slate-500">Loading visitor records...</p>
+                  <td colSpan={7} className="px-5 py-10">
+                    <AppLoader label="Loading visitor records..." />
                   </td>
                 </tr>
               ) : error ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-14 text-center text-sm text-slate-500">
+                  <td colSpan={7} className="px-5 py-14 text-center text-sm text-slate-500">
                     Visitor records could not be loaded.
                   </td>
                 </tr>
               ) : records.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-14 text-center text-sm text-slate-500">
+                  <td colSpan={7} className="px-5 py-14 text-center text-sm text-slate-500">
                     No visitor records found for this period.
                   </td>
                 </tr>
               ) : (
-                records.map((record) => <EntryRow key={record.personId + record.entryUtc} record={record} />)
+                records.map((record) => <EntryRow key={`${record.personId}-${record.entryUtc}`} record={record} />)
               )}
             </tbody>
           </table>
         </div>
 
+        {/* Pagination */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-4">
           <p className="text-sm text-slate-500">
             Showing {startRecord}–{endRecord} of {totalRecords.toLocaleString('en-IN')}

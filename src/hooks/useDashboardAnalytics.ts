@@ -3,7 +3,13 @@ import axios from 'axios';
 
 import { getFootfall, getDwell, getOccupancy, getDemographics } from '../services/analytics.service';
 
-import { getStartOfDayUtc } from '../utils/date';
+import {
+  getStartOfDayUtc,
+  getStartOfDayForDateUtc,
+  getEndOfDayUtc,
+  getTodayDateInTimezone,
+  getYesterdayDateInTimezone,
+} from '../utils/date';
 
 import type { FootfallResponse, DwellResponse, OccupancyResponse, DemographicsResponse } from '../types/analytics';
 
@@ -14,11 +20,21 @@ interface DashboardAnalytics {
   demographics: DemographicsResponse | null;
 }
 
+interface DashboardComparisons {
+  yesterdayFootfall: FootfallResponse | null;
+  yesterdayDwell: DwellResponse | null;
+}
+
 const initialAnalytics: DashboardAnalytics = {
   footfall: null,
   dwell: null,
   occupancy: null,
   demographics: null,
+};
+
+const initialComparisons: DashboardComparisons = {
+  yesterdayFootfall: null,
+  yesterdayDwell: null,
 };
 
 function measureRequest<T>(name: string, request: () => Promise<T>): Promise<T> {
@@ -34,8 +50,11 @@ function measureRequest<T>(name: string, request: () => Promise<T>): Promise<T> 
 export function useDashboardAnalytics(siteId: string, timeZone: string) {
   const [analytics, setAnalytics] = useState<DashboardAnalytics>(initialAnalytics);
 
+  const [comparisons, setComparisons] = useState<DashboardComparisons>(initialComparisons);
+
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [comparisonError, setComparisonError] = useState('');
 
   const requestId = useRef(0);
 
@@ -44,19 +63,33 @@ export function useDashboardAnalytics(siteId: string, timeZone: string) {
 
     if (!siteId || !timeZone) {
       setAnalytics(initialAnalytics);
+      setComparisons(initialComparisons);
       setIsLoading(false);
       setError('');
+      setComparisonError('');
       return;
     }
 
     setIsLoading(true);
     setError('');
+    setComparisonError('');
     setAnalytics(initialAnalytics);
+    setComparisons(initialComparisons);
 
-    const params = {
+    const now = new Date();
+    const today = getTodayDateInTimezone(timeZone);
+    const yesterday = getYesterdayDateInTimezone(timeZone);
+
+    const todayParams = {
       siteId,
-      fromUtc: getStartOfDayUtc(timeZone),
-      toUtc: Date.now(),
+      fromUtc: getStartOfDayUtc(timeZone, now),
+      toUtc: now.getTime(),
+    };
+
+    const yesterdayParams = {
+      siteId,
+      fromUtc: getStartOfDayForDateUtc(yesterday, timeZone),
+      toUtc: getEndOfDayUtc(yesterday, timeZone),
     };
 
     const startedAt = performance.now();
@@ -64,7 +97,7 @@ export function useDashboardAnalytics(siteId: string, timeZone: string) {
     const isCurrentRequest = () => currentRequest === requestId.current;
 
     const requests = [
-      measureRequest('Footfall', () => getFootfall(params)).then((data) => {
+      measureRequest('Footfall (today)', () => getFootfall(todayParams)).then((data) => {
         if (isCurrentRequest()) {
           setAnalytics((current) => ({
             ...current,
@@ -73,7 +106,7 @@ export function useDashboardAnalytics(siteId: string, timeZone: string) {
         }
       }),
 
-      measureRequest('Dwell', () => getDwell(params)).then((data) => {
+      measureRequest('Dwell (today)', () => getDwell(todayParams)).then((data) => {
         if (isCurrentRequest()) {
           setAnalytics((current) => ({
             ...current,
@@ -82,7 +115,7 @@ export function useDashboardAnalytics(siteId: string, timeZone: string) {
         }
       }),
 
-      measureRequest('Occupancy', () => getOccupancy(params)).then((data) => {
+      measureRequest('Occupancy (today)', () => getOccupancy(todayParams)).then((data) => {
         if (isCurrentRequest()) {
           setAnalytics((current) => ({
             ...current,
@@ -91,11 +124,29 @@ export function useDashboardAnalytics(siteId: string, timeZone: string) {
         }
       }),
 
-      measureRequest('Demographics', () => getDemographics(params)).then((data) => {
+      measureRequest('Demographics (today)', () => getDemographics(todayParams)).then((data) => {
         if (isCurrentRequest()) {
           setAnalytics((current) => ({
             ...current,
             demographics: data,
+          }));
+        }
+      }),
+
+      measureRequest('Footfall (yesterday)', () => getFootfall(yesterdayParams)).then((data) => {
+        if (isCurrentRequest()) {
+          setComparisons((current) => ({
+            ...current,
+            yesterdayFootfall: data,
+          }));
+        }
+      }),
+
+      measureRequest('Dwell (yesterday)', () => getDwell(yesterdayParams)).then((data) => {
+        if (isCurrentRequest()) {
+          setComparisons((current) => ({
+            ...current,
+            yesterdayDwell: data,
           }));
         }
       }),
@@ -106,10 +157,12 @@ export function useDashboardAnalytics(siteId: string, timeZone: string) {
 
       if (!isCurrentRequest()) return;
 
-      const failedRequests = results.filter((result) => result.status === 'rejected');
+      const mainFailures = results.slice(0, 4).filter((result) => result.status === 'rejected');
 
-      if (failedRequests.length > 0) {
-        const hasUnauthorizedError = failedRequests.some(
+      const comparisonFailures = results.slice(4).filter((result) => result.status === 'rejected');
+
+      if (mainFailures.length > 0) {
+        const hasUnauthorizedError = mainFailures.some(
           (result) =>
             result.status === 'rejected' && axios.isAxiosError(result.reason) && result.reason.response?.status === 401,
         );
@@ -120,13 +173,27 @@ export function useDashboardAnalytics(siteId: string, timeZone: string) {
             : 'Some dashboard analytics could not be loaded.',
         );
       }
-    } catch {
-      if (isCurrentRequest()) {
-        setError('An unexpected error occurred.');
+
+      if (comparisonFailures.length > 0) {
+        const hasUnauthorizedError = comparisonFailures.some(
+          (result) =>
+            result.status === 'rejected' && axios.isAxiosError(result.reason) && result.reason.response?.status === 401,
+        );
+
+        setComparisonError(
+          hasUnauthorizedError
+            ? 'Your session has expired. Please sign in again.'
+            : 'Yesterday comparison data is unavailable.',
+        );
+      }
+
+      if (import.meta.env.DEV) {
+        console.info(`[Dashboard API] Comparison date: ${yesterday}`);
+        console.info(`[Dashboard API] Current date: ${today}`);
       }
     } finally {
       if (import.meta.env.DEV) {
-        console.info(`[Dashboard API] All analytics completed: ${(performance.now() - startedAt).toFixed(2)} ms`);
+        console.info(`[Dashboard API] All six requests completed: ${(performance.now() - startedAt).toFixed(2)} ms`);
       }
 
       if (isCurrentRequest()) {
@@ -152,8 +219,10 @@ export function useDashboardAnalytics(siteId: string, timeZone: string) {
 
   return {
     ...analytics,
+    ...comparisons,
     isLoading,
     error,
+    comparisonError,
     refresh: fetchAnalytics,
   };
 }

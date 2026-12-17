@@ -104,3 +104,15 @@ export function getTodayDateInTimezone(timeZone: string): string {
 
   return `${values.year}-${values.month}-${values.day}`;
 }
+export function getYesterdayDateInTimezone(timeZone: string): string {
+  const today = getTodayDateInTimezone(timeZone);
+  const [year, month, day] = today.split('-').map(Number);
+
+  const yesterday = new Date(Date.UTC(year, month - 1, day - 1));
+
+  return [
+    yesterday.getUTCFullYear(),
+    String(yesterday.getUTCMonth() + 1).padStart(2, '0'),
+    String(yesterday.getUTCDate()).padStart(2, '0'),
+  ].join('-');
+}

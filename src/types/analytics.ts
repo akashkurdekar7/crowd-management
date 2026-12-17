@@ -44,6 +44,7 @@ export interface EntryExitRequest extends AnalyticsRequest {
 export interface EntryExitRecord {
   personId: string;
   personName: string;
+  gender: string;
   zoneId: string;
   zoneName: string;
   severity: string;

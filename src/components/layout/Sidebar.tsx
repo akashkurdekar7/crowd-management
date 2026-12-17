@@ -27,13 +27,13 @@ export default function Sidebar() {
   return (
     <aside
       className="
-        flex min-h-screen min-h-[100dvh] w-full shrink-0 flex-col
-        bg-[#123b43] text-white
+    flex w-full shrink-0 flex-col
+    bg-[#123b43] text-white
 
-        md:sticky md:top-0
-        md:h-screen md:h-[100dvh]
-        md:min-h-0 md:w-64
-      "
+    md:sticky md:top-0
+    md:h-[100dvh] md:min-h-0
+    md:w-64
+  "
     >
       {/* Brand */}
       <div className="flex h-20 shrink-0 items-center border-b border-white/10 px-6">

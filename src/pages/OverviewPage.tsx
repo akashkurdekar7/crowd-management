@@ -17,6 +17,22 @@ function formatNumber(value: number | undefined) {
   return value === undefined ? '—' : value.toLocaleString('en-IN');
 }
 
+function calculatePercentageChange(
+  current: number | null | undefined,
+  previous: number | null | undefined,
+): number | null {
+  if (
+    current == null ||
+    previous == null ||
+    !Number.isFinite(current) ||
+    !Number.isFinite(previous) ||
+    previous === 0
+  ) {
+    return null;
+  }
+
+  return ((current - previous) / previous) * 100;
+}
 function formatDwellTime(minutes: number | undefined) {
   if (minutes === undefined) return '—';
 
@@ -33,11 +49,22 @@ function formatDwellTime(minutes: number | undefined) {
 export default function OverviewPage() {
   const { selectedSite, isLoading: isSiteLoading } = useSites();
 
-  const { footfall, dwell, occupancy, demographics, isLoading, error, refresh } = useDashboardAnalytics(
-    selectedSite?.siteId ?? '',
-    selectedSite?.timezone ?? '',
-  );
+  const {
+    footfall,
+    dwell,
+    occupancy,
+    demographics,
+    yesterdayFootfall,
+    yesterdayDwell,
+    isLoading,
+    error,
+    comparisonError,
+    refresh,
+  } = useDashboardAnalytics(selectedSite?.siteId ?? '', selectedSite?.timezone ?? '');
 
+  const footfallChange = calculatePercentageChange(footfall?.footfall, yesterdayFootfall?.footfall);
+
+  const dwellChange = calculatePercentageChange(dwell?.avgDwellMinutes, yesterdayDwell?.avgDwellMinutes);
   const { status: socketStatus, occupancy: liveOccupancy } = useCrowdSocketContext();
 
   const latestOccupancy = occupancy?.buckets.at(-1)?.avg;
@@ -93,6 +120,11 @@ export default function OverviewPage() {
         </div>
       )}
 
+      {comparisonError && (
+        <p className="text-sm text-amber-700" role="status">
+          {comparisonError}
+        </p>
+      )}
       {/* Analytics metrics */}
       <section aria-label="Crowd analytics metrics" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
@@ -102,6 +134,10 @@ export default function OverviewPage() {
           icon={Users}
           iconColor="text-blue-600"
           iconBackground="bg-blue-50"
+          comparison={{
+            percentage: footfallChange,
+            label: 'vs yesterday',
+          }}
         />
 
         <MetricCard
@@ -110,6 +146,10 @@ export default function OverviewPage() {
           description={dwell ? `${formatNumber(dwell.dwellRecords)} dwell records` : 'Average visitor duration'}
           icon={Clock3}
           iconColor="text-violet-600"
+          comparison={{
+            percentage: dwellChange,
+            label: 'vs yesterday',
+          }}
           iconBackground="bg-violet-50"
         />
 
