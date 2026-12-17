@@ -26,9 +26,7 @@ function measureRequest<T>(name: string, request: () => Promise<T>): Promise<T> 
 
   return request().finally(() => {
     if (import.meta.env.DEV) {
-      const duration = performance.now() - startedAt;
-
-      console.info(`[Dashboard API] ${name}: ${duration.toFixed(2)} ms`);
+      console.info(`[Dashboard API] ${name}: ${(performance.now() - startedAt).toFixed(2)} ms`);
     }
   });
 }
@@ -63,42 +61,75 @@ export function useDashboardAnalytics(siteId: string, timeZone: string) {
 
     const startedAt = performance.now();
 
+    const isCurrentRequest = () => currentRequest === requestId.current;
+
+    const requests = [
+      measureRequest('Footfall', () => getFootfall(params)).then((data) => {
+        if (isCurrentRequest()) {
+          setAnalytics((current) => ({
+            ...current,
+            footfall: data,
+          }));
+        }
+      }),
+
+      measureRequest('Dwell', () => getDwell(params)).then((data) => {
+        if (isCurrentRequest()) {
+          setAnalytics((current) => ({
+            ...current,
+            dwell: data,
+          }));
+        }
+      }),
+
+      measureRequest('Occupancy', () => getOccupancy(params)).then((data) => {
+        if (isCurrentRequest()) {
+          setAnalytics((current) => ({
+            ...current,
+            occupancy: data,
+          }));
+        }
+      }),
+
+      measureRequest('Demographics', () => getDemographics(params)).then((data) => {
+        if (isCurrentRequest()) {
+          setAnalytics((current) => ({
+            ...current,
+            demographics: data,
+          }));
+        }
+      }),
+    ];
+
     try {
-      const [footfall, dwell, occupancy, demographics] = await Promise.all([
-        measureRequest('Footfall', () => getFootfall(params)),
-        measureRequest('Dwell', () => getDwell(params)),
-        measureRequest('Occupancy', () => getOccupancy(params)),
-        measureRequest('Demographics', () => getDemographics(params)),
-      ]);
+      const results = await Promise.allSettled(requests);
 
-      if (currentRequest !== requestId.current) return;
+      if (!isCurrentRequest()) return;
 
-      setAnalytics({
-        footfall,
-        dwell,
-        occupancy,
-        demographics,
-      });
-    } catch (err: unknown) {
-      if (currentRequest !== requestId.current) return;
+      const failedRequests = results.filter((result) => result.status === 'rejected');
 
-      if (axios.isAxiosError(err)) {
-        setError(
-          err.response?.status === 401
-            ? 'Your session has expired. Please sign in again.'
-            : 'Unable to load dashboard analytics.',
+      if (failedRequests.length > 0) {
+        const hasUnauthorizedError = failedRequests.some(
+          (result) =>
+            result.status === 'rejected' && axios.isAxiosError(result.reason) && result.reason.response?.status === 401,
         );
-      } else {
+
+        setError(
+          hasUnauthorizedError
+            ? 'Your session has expired. Please sign in again.'
+            : 'Some dashboard analytics could not be loaded.',
+        );
+      }
+    } catch {
+      if (isCurrentRequest()) {
         setError('An unexpected error occurred.');
       }
     } finally {
-      const totalDuration = performance.now() - startedAt;
-
       if (import.meta.env.DEV) {
-        console.info(`[Dashboard API] All analytics completed: ${totalDuration.toFixed(2)} ms`);
+        console.info(`[Dashboard API] All analytics completed: ${(performance.now() - startedAt).toFixed(2)} ms`);
       }
 
-      if (currentRequest === requestId.current) {
+      if (isCurrentRequest()) {
         setIsLoading(false);
       }
     }
